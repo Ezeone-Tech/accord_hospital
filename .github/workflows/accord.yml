@@ -27,66 +27,6 @@ jobs:
 
 
       # =========================================================
-      # Select Deployment Server Based On Branch
-      # =========================================================
-
-      - name: 🔀 Set Deployment Environment
-        shell: bash
-        run: |
-
-          BRANCH="${GITHUB_REF_NAME}"
-
-          echo "========================================="
-          echo "Current Branch: $BRANCH"
-          echo "========================================="
-
-          if [ "$BRANCH" = "main" ]; then
-
-            # Production Server
-            echo "DEPLOY_HOST=13.204.167.142" >> "$GITHUB_ENV"
-            echo "DEPLOY_USER=ec2-user" >> "$GITHUB_ENV"
-            echo "DEPLOY_PORT=5511" >> "$GITHUB_ENV"
-
-            echo "DEPLOY_ENV=production" >> "$GITHUB_ENV"
-
-            echo "🚀 Production deployment selected"
-
-          elif [ "$BRANCH" = "release/pre-release" ]; then
-
-            # Development Server
-            echo "DEPLOY_HOST=13.127.63.13" >> "$GITHUB_ENV"
-            echo "DEPLOY_USER=ubuntu" >> "$GITHUB_ENV"
-            echo "DEPLOY_PORT=22" >> "$GITHUB_ENV"
-
-            echo "DEPLOY_ENV=development" >> "$GITHUB_ENV"
-
-            echo "🚀 Development deployment selected"
-
-          else
-
-            echo "❌ Unsupported branch: $BRANCH"
-            echo ""
-            echo "Allowed branches:"
-            echo "  main"
-            echo "  release/pre-release"
-
-            exit 1
-
-          fi
-
-          echo ""
-          echo "========================================="
-          echo "Deployment Configuration"
-          echo "========================================="
-          echo "Branch      : $BRANCH"
-          echo "Environment : $DEPLOY_ENV"
-          echo "Server      : $DEPLOY_HOST"
-          echo "User        : $DEPLOY_USER"
-          echo "SSH Port    : $DEPLOY_PORT"
-          echo "========================================="
-
-
-      # =========================================================
       # Create ZIP
       # =========================================================
 
@@ -95,10 +35,7 @@ jobs:
 
           DEPLOY_FOLDER="${{ github.event.inputs.deploy_folder }}"
 
-          echo "========================================="
-          echo "Creating ZIP"
-          echo "Folder: $DEPLOY_FOLDER"
-          echo "========================================="
+          echo "Zipping $DEPLOY_FOLDER..."
 
           cd "$DEPLOY_FOLDER"
 
@@ -110,101 +47,79 @@ jobs:
 
 
       # =========================================================
-      # Copy ZIP To Selected Server
+      # Copy Code To Production
       # =========================================================
 
-      - name: ☁️ Copy code to server
+      - name: ☁️ Copy to Production Server
+        if: github.ref_name == 'main'
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ env.DEPLOY_HOST }}
-          username: ${{ env.DEPLOY_USER }}
+          host: 13.204.167.142
+          username: ec2-user
           key: ${{ secrets.DEV_SSH_KEY }}
-          port: ${{ env.DEPLOY_PORT }}
+          port: 5511
           source: code.zip
           target: /opt/
 
 
       # =========================================================
-      # Deploy On Server
+      # Copy Code To Development
       # =========================================================
 
-      - name: 🚀 Deploy application
+      - name: ☁️ Copy to Development Server
+        if: github.ref_name == 'release/pre-release'
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: 13.127.63.13
+          username: ubuntu
+          key: ${{ secrets.DEV_SSH_KEY }}
+          port: 22
+          source: code.zip
+          target: /opt/
+
+
+      # =========================================================
+      # Deploy Production
+      # =========================================================
+
+      - name: 🚀 Deploy Production
+        if: github.ref_name == 'main'
         uses: appleboy/ssh-action@v1.0.0
         with:
-          host: ${{ env.DEPLOY_HOST }}
-          username: ${{ env.DEPLOY_USER }}
+          host: 13.204.167.142
+          username: ec2-user
           key: ${{ secrets.DEV_SSH_KEY }}
-          port: ${{ env.DEPLOY_PORT }}
+          port: 5511
 
           script: |
 
             set -e
 
             echo "========================================="
-            echo "🚀 Starting Deployment"
+            echo "🚀 PRODUCTION DEPLOYMENT"
             echo "========================================="
-
-            echo "Server      : $(hostname)"
-            echo "Branch      : ${{ github.ref_name }}"
-            echo "Environment : $DEPLOY_ENV"
-            echo "Folder      : ${{ github.event.inputs.deploy_folder }}"
-
-            echo "========================================="
-
-
-            # =================================================
-            # Go To /opt
-            # =================================================
 
             cd /opt
 
+            DEPLOY_FOLDER="${{ github.event.inputs.deploy_folder }}"
 
-            # =================================================
-            # Clean Old Code
-            # =================================================
+            # -------------------------------------------------
+            # Clean old code
+            # -------------------------------------------------
 
-            echo "📦 Cleaning old extracted code..."
+            rm -rf code
 
-            rm -rf code || true
-
-
-            # =================================================
-            # Install unzip
-            # =================================================
-
-            echo "📦 Checking unzip..."
+            # -------------------------------------------------
+            # Install unzip if required
+            # -------------------------------------------------
 
             if ! command -v unzip >/dev/null 2>&1; then
-
-              if command -v apt-get >/dev/null 2>&1; then
-
-                echo "Installing unzip using apt..."
-
-                sudo apt-get update -y
-                sudo apt-get install -y unzip
-
-              elif command -v yum >/dev/null 2>&1; then
-
-                echo "Installing unzip using yum..."
-
-                sudo yum install -y unzip
-
-              else
-
-                echo "❌ Could not find supported package manager"
-
-                exit 1
-
-              fi
-
+              sudo yum install -y unzip
             fi
 
-
-            # =================================================
-            # Extract Code
-            # =================================================
-
-            echo "📦 Extracting new code..."
+            # -------------------------------------------------
+            # Extract
+            # -------------------------------------------------
 
             mkdir -p code
 
@@ -212,79 +127,33 @@ jobs:
 
             rm -f code.zip
 
-            echo "✅ Code extracted successfully"
-
-
-            # =================================================
-            # Variables
-            # =================================================
-
-            DEPLOY_FOLDER="${{ github.event.inputs.deploy_folder }}"
-
-            echo ""
-            echo "========================================="
-            echo "Deployment Details"
-            echo "========================================="
-
-            echo "Branch      : ${{ github.ref_name }}"
-            echo "Environment : $DEPLOY_ENV"
-            echo "Folder      : $DEPLOY_FOLDER"
-
-            echo "========================================="
-
-
             # =================================================
             # ADMIN PANEL
             # =================================================
 
             if [ "$DEPLOY_FOLDER" = "Accord_Website_Admin_Panel" ]; then
 
-              echo ""
-              echo "========================================="
-              echo "🚀 Deploying Accord Admin Panel"
-              echo "========================================="
-
-              # -------------------------------------------------
-              # Production:
-              # /var/www/html/frontend/Accord_Website_Admin_Panel
-              #
-              # Development:
-              # /var/www/html/frontend/Accord_Website_Admin_Panel
-              # -------------------------------------------------
-
               TARGET_PATH="/var/www/html/frontend/Accord_Website_Admin_Panel"
 
-              echo "Target path: $TARGET_PATH"
-
+              echo "🚀 Deploying Admin Panel"
+              echo "Target: $TARGET_PATH"
 
               sudo mkdir -p "$TARGET_PATH"
 
-              echo "🧹 Removing old Admin Panel..."
-
               sudo rm -rf "$TARGET_PATH"/*
-
-              echo "📋 Copying new Admin Panel..."
 
               sudo cp -r /opt/code/* "$TARGET_PATH/"
 
               cd "$TARGET_PATH"
 
-              echo "📦 Installing dependencies..."
-
               sudo npm install
 
-              echo "🏗️ Building Admin Panel..."
-
               sudo npm run build
-
-              echo "🔄 Restarting accordadmin..."
 
               sudo pm2 restart accordadmin || \
               sudo pm2 start npm \
                 --name "accordadmin" \
                 -- run start
-
-              echo "✅ Accord Admin Panel deployment completed"
 
 
             # =================================================
@@ -293,57 +162,25 @@ jobs:
 
             elif [ "$DEPLOY_FOLDER" = "Accord_Website_Backend" ]; then
 
-              echo ""
-              echo "========================================="
-              echo "🚀 Deploying Accord Backend"
-              echo "========================================="
+              TARGET_PATH="/var/www/html/backend/Accord_Website_Backend"
 
-
-              # -------------------------------------------------
-              # Production:
-              # /var/www/html/backend/Accord_Website_Backend
-              #
-              # Development:
-              # /var/www/html/frontend/Accord_Website_Backend
-              # -------------------------------------------------
-
-              if [ "$DEPLOY_ENV" = "production" ]; then
-
-                TARGET_PATH="/var/www/html/backend/Accord_Website_Backend"
-
-              else
-
-                TARGET_PATH="/var/www/html/frontend/Accord_Website_Backend"
-
-              fi
-
-              echo "Target path: $TARGET_PATH"
-
+              echo "🚀 Deploying Backend"
+              echo "Target: $TARGET_PATH"
 
               sudo mkdir -p "$TARGET_PATH"
 
-              echo "🧹 Removing old Backend..."
-
               sudo rm -rf "$TARGET_PATH"/*
-
-              echo "📋 Copying new Backend..."
 
               sudo cp -r /opt/code/* "$TARGET_PATH/"
 
               cd "$TARGET_PATH"
 
-              echo "📦 Installing dependencies..."
-
               sudo npm install
-
-              echo "🔄 Restarting accordapi..."
 
               sudo pm2 restart accordapi || \
               sudo pm2 start npm \
                 --name "accordapi" \
                 -- run start
-
-              echo "✅ Accord Backend deployment completed"
 
 
             # =================================================
@@ -352,78 +189,181 @@ jobs:
 
             elif [ "$DEPLOY_FOLDER" = "Accord_Website_Frontend" ]; then
 
-              echo ""
-              echo "========================================="
-              echo "🚀 Deploying Accord Frontend"
-              echo "========================================="
-
-
-              # -------------------------------------------------
-              # Both Production and Development:
-              #
-              # /var/www/html/frontend/Accord_Website_Frontend
-              # -------------------------------------------------
-
               TARGET_PATH="/var/www/html/frontend/Accord_Website_Frontend"
 
-              echo "Target path: $TARGET_PATH"
-
+              echo "🚀 Deploying Frontend"
+              echo "Target: $TARGET_PATH"
 
               sudo mkdir -p "$TARGET_PATH"
 
-              echo "🧹 Removing old Frontend..."
-
               sudo rm -rf "$TARGET_PATH"/*
-
-              echo "📋 Copying new Frontend..."
 
               sudo cp -r /opt/code/* "$TARGET_PATH/"
 
               cd "$TARGET_PATH"
 
-              echo "📦 Installing dependencies..."
-
               sudo npm install
 
-              echo "🏗️ Building Frontend..."
-
               sudo npm run build
-
-              echo "🔄 Restarting accordweb..."
 
               sudo pm2 restart accordweb || \
               sudo pm2 start npm \
                 --name "accordweb" \
                 -- run start
 
-              echo "✅ Accord Frontend deployment completed"
-
-
-            # =================================================
-            # INVALID FOLDER
-            # =================================================
-
             else
 
               echo "❌ Invalid folder: $DEPLOY_FOLDER"
-
               exit 1
 
             fi
 
-
-            # =================================================
-            # Deployment Complete
-            # =================================================
-
-            echo ""
             echo "========================================="
-            echo "✅ DEPLOYMENT FINISHED SUCCESSFULLY"
+            echo "✅ PRODUCTION DEPLOYMENT COMPLETED"
             echo "========================================="
 
-            echo "Branch       : ${{ github.ref_name }}"
-            echo "Environment  : $DEPLOY_ENV"
-            echo "Server       : $(hostname)"
-            echo "Folder       : $DEPLOY_FOLDER"
 
+      # =========================================================
+      # Deploy Development
+      # =========================================================
+
+      - name: 🚀 Deploy Development
+        if: github.ref_name == 'release/pre-release'
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: 13.127.63.13
+          username: ubuntu
+          key: ${{ secrets.DEV_SSH_KEY }}
+          port: 22
+
+          script: |
+
+            set -e
+
+            echo "========================================="
+            echo "🚀 DEVELOPMENT DEPLOYMENT"
+            echo "========================================="
+
+            cd /opt
+
+            DEPLOY_FOLDER="${{ github.event.inputs.deploy_folder }}"
+
+            # -------------------------------------------------
+            # Clean old code
+            # -------------------------------------------------
+
+            rm -rf code
+
+            # -------------------------------------------------
+            # Install unzip if required
+            # -------------------------------------------------
+
+            if ! command -v unzip >/dev/null 2>&1; then
+              sudo apt-get update -y
+              sudo apt-get install -y unzip
+            fi
+
+            # -------------------------------------------------
+            # Extract
+            # -------------------------------------------------
+
+            mkdir -p code
+
+            unzip -o code.zip -d code
+
+            rm -f code.zip
+
+            # =================================================
+            # ADMIN PANEL
+            # =================================================
+
+            if [ "$DEPLOY_FOLDER" = "Accord_Website_Admin_Panel" ]; then
+
+              TARGET_PATH="/var/www/html/frontend/Accord_Website_Admin_Panel"
+
+              echo "🚀 Deploying Admin Panel"
+              echo "Target: $TARGET_PATH"
+
+              sudo mkdir -p "$TARGET_PATH"
+
+              sudo rm -rf "$TARGET_PATH"/*
+
+              sudo cp -r /opt/code/* "$TARGET_PATH/"
+
+              cd "$TARGET_PATH"
+
+              sudo npm install
+
+              sudo npm run build
+
+              sudo pm2 restart accordadmin || \
+              sudo pm2 start npm \
+                --name "accordadmin" \
+                -- run start
+
+
+            # =================================================
+            # BACKEND
+            # =================================================
+
+            elif [ "$DEPLOY_FOLDER" = "Accord_Website_Backend" ]; then
+
+              TARGET_PATH="/var/www/html/frontend/Accord_Website_Backend"
+
+              echo "🚀 Deploying Backend"
+              echo "Target: $TARGET_PATH"
+
+              sudo mkdir -p "$TARGET_PATH"
+
+              sudo rm -rf "$TARGET_PATH"/*
+
+              sudo cp -r /opt/code/* "$TARGET_PATH/"
+
+              cd "$TARGET_PATH"
+
+              sudo npm install
+
+              sudo pm2 restart accordapi || \
+              sudo pm2 start npm \
+                --name "accordapi" \
+                -- run start
+
+
+            # =================================================
+            # FRONTEND
+            # =================================================
+
+            elif [ "$DEPLOY_FOLDER" = "Accord_Website_Frontend" ]; then
+
+              TARGET_PATH="/var/www/html/frontend/Accord_Website_Frontend"
+
+              echo "🚀 Deploying Frontend"
+              echo "Target: $TARGET_PATH"
+
+              sudo mkdir -p "$TARGET_PATH"
+
+              sudo rm -rf "$TARGET_PATH"/*
+
+              sudo cp -r /opt/code/* "$TARGET_PATH/"
+
+              cd "$TARGET_PATH"
+
+              sudo npm install
+
+              sudo npm run build
+
+              sudo pm2 restart accordweb || \
+              sudo pm2 start npm \
+                --name "accordweb" \
+                -- run start
+
+            else
+
+              echo "❌ Invalid folder: $DEPLOY_FOLDER"
+              exit 1
+
+            fi
+
+            echo "========================================="
+            echo "✅ DEVELOPMENT DEPLOYMENT COMPLETED"
             echo "========================================="
